@@ -2,8 +2,8 @@ apiVersion: v2
 name: dynamic-zones
 description: Self-service DNS zone management on top of PowerDNS
 type: application
-version: 0.9.3
-appVersion: "0.9.3"
+version: 0.9.4
+appVersion: "0.9.4"
 maintainers:
   - name: Dennis Pfisterer
     email: dennis.pfisterer@dhbw.de
