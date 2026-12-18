@@ -31,6 +31,11 @@ func CreateApiV1Zones(v1 *gin.RouterGroup, app *AppData) *gin.RouterGroup {
 	v1.POST("/zones/:zone/groups", addZoneGroupShare(app))
 	v1.DELETE("/zones/:zone/groups/:group", removeZoneGroupShare(app))
 
+	// Sharing with a platform service (e.g. the Kubernetes service): it gets its own key of the zone until an owner switches the share off.
+	v1.PUT("/zones/:zone/platform/:service", addZonePlatformShare(app))
+	v1.DELETE("/zones/:zone/platform/:service", removeZonePlatformShare(app))
+	v1.GET("/platform/services", listPlatformServices(app))
+
 	return v1
 }
 
@@ -70,6 +75,85 @@ func addZoneGroupShare(app *AppData) gin.HandlerFunc {
 			return
 		}
 		status, resp, _ := app.ZoneAddGroupShare(c.Request.Context(), user, zone, req.Group)
+		writeResult(c, status, resp)
+	}
+}
+
+// PlatformServicesResponse lists the platform services a zone can be shared with.
+type PlatformServicesResponse struct {
+	Services []PlatformServiceInfo `json:"services"`
+}
+
+// listPlatformServices lists the platform services.
+//
+//	@Summary		List the platform services
+//	@Description	Lists the services of the platform a zone can be shared with (id and labels), e.g. the Kubernetes service that writes the DNS records of a cluster. Empty when none is configured.
+//	@Tags			zones
+//	@Produce		json
+//	@Security		Bearer
+//	@Success		200	{object}	PlatformServicesResponse	"The platform services."
+//	@ID				listPlatformServices
+//	@Router			/v1/platform/services [get]
+func listPlatformServices(app *AppData) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.JSON(http.StatusOK, PlatformServicesResponse{Services: app.PlatformServicesList()})
+	}
+}
+
+// addZonePlatformShare shares a zone with a platform service.
+//
+//	@Summary		Share a zone with a platform service
+//	@Description	Shares the zone with a platform service (GET /v1/platform/services lists them): the service gets its own TSIG key of the zone right away and reads it with GET /v1/zones/{zone} using its own token, e.g. to write the DNS records of a Kubernetes cluster. The service does not become an owner and gets no access to the zones below. Works for personal zones too (it does not need sharing_allowed), unless the zone's rule switched it off (platform_sharing_disabled). Any owner of the zone (or a super admin) may. Idempotent.
+//	@Tags			zones
+//	@Produce		json
+//	@Security		Bearer
+//	@Param			zone	path		string			true	"The zone name."
+//	@Param			service	path		string			true	"The id of the platform service."
+//	@Success		200		{object}	map[string]any	"The updated owners and shares."
+//	@Failure		403		{object}	map[string]any	"Not an owner, or the zone's rule does not allow it."
+//	@Failure		404		{object}	map[string]any	"No such zone or service."
+//	@ID				addZonePlatformShare
+//	@Router			/v1/zones/{zone}/platform/{service} [put]
+func addZonePlatformShare(app *AppData) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := c.MustGet(UserDataKey).(*UserClaims)
+		zone, ok := zoneParam(c, "zone")
+		if !ok {
+			return
+		}
+		status, resp, err := app.ZoneAddPlatformShare(c.Request.Context(), user, zone, c.Param("service"))
+		if err != nil {
+			app.Log.Warnf("addZonePlatformShare: %v", err)
+		}
+		writeResult(c, status, resp)
+	}
+}
+
+// removeZonePlatformShare stops sharing a zone with a platform service.
+//
+//	@Summary		Stop sharing a zone with a platform service
+//	@Description	Removes the share: the service's key of the zone is deleted and stops working at once; the service then gets 403 for the zone. Any owner of the zone (or a super admin) may.
+//	@Tags			zones
+//	@Produce		json
+//	@Security		Bearer
+//	@Param			zone	path		string			true	"The zone name."
+//	@Param			service	path		string			true	"The id of the platform service."
+//	@Success		200		{object}	map[string]any	"The updated owners and shares."
+//	@Failure		403		{object}	map[string]any	"Not an owner."
+//	@Failure		404		{object}	map[string]any	"The zone is not shared with this service."
+//	@ID				removeZonePlatformShare
+//	@Router			/v1/zones/{zone}/platform/{service} [delete]
+func removeZonePlatformShare(app *AppData) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := c.MustGet(UserDataKey).(*UserClaims)
+		zone, ok := zoneParam(c, "zone")
+		if !ok {
+			return
+		}
+		status, resp, err := app.ZoneRemovePlatformShare(c.Request.Context(), user, zone, c.Param("service"))
+		if err != nil {
+			app.Log.Warnf("removeZonePlatformShare: %v", err)
+		}
 		writeResult(c, status, resp)
 	}
 }
@@ -263,6 +347,10 @@ type ZoneStatus struct {
 	OwnersVia map[string]string `json:"owners_via,omitempty"`
 	// SharingAllowed: whether this zone may be shared (governing rule opt-in).
 	SharingAllowed bool `json:"sharing_allowed"`
+	// PlatformSharingAllowed: whether the zone may be shared with a platform service (the governing rule has not switched it off). Only shown to an owner.
+	PlatformSharingAllowed bool `json:"platform_sharing_allowed,omitempty"`
+	// PlatformServices: the ids of the platform services the zone is shared with (GET /v1/platform/services names them). Only shown to an owner.
+	PlatformServices []string `json:"platform_services,omitempty"`
 	// Deprecated: the zone comes from a deprecated rule — it keeps working, but the rule offers no new zones (a newer rule usually grants a shorter name). Only listed when the user owns the zone.
 	Deprecated bool `json:"deprecated,omitempty"`
 }

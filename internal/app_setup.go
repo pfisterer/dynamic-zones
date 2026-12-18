@@ -98,6 +98,10 @@ func RunApplication() {
 	if err := ReconcileZoneEventsIngestToken(db, appConfig.ZoneEvents); err != nil {
 		log.Fatalf("Failed to reconcile the zone-events ingest token: %v", err)
 	}
+	// The same for the tokens of the platform services.
+	if err := ReconcilePlatformServiceTokens(db, appConfig.PlatformServices); err != nil {
+		log.Fatalf("Failed to reconcile the tokens of the platform services: %v", err)
+	}
 
 	// Prepare application data
 	appData := AppData{
@@ -113,6 +117,9 @@ func RunApplication() {
 	}
 
 	appData.warnAboutNonCanonicalZoneNames()
+
+	// Shares with a service no longer configured, or under a rule that switched platform sharing off, lose their keys.
+	go appData.prunePlatformSharesAfterRuleChange()
 
 	// Start application
 	go RunPeriodicUpstreamDnsUpdateCheck(appData)
@@ -216,6 +223,7 @@ func setupGinWebserver(app *AppData) (router *gin.Engine) {
 		Log:            app.Log,
 	})
 	apiV1Group.Use(CombinedAuthMiddleware(oidcAuthVerifier, app.Storage, app.Log, app.Config.devUser(), app.Config.ZoneEvents.IngestSubject))
+	apiV1Group.Use(platformServiceMiddleware(app))
 	apiV1Group.Use(ActAsMiddleware(app.Config.DnsPolicyConfig.SuperAdminEmails, app.Log))
 	// Owners through a group get (and lose) their rows before the request looks at them (zone_group_shares.go).
 	apiV1Group.Use(groupAccessMiddleware(app))
@@ -239,6 +247,7 @@ func setupGinWebserver(app *AppData) (router *gin.Engine) {
 	// /mcp has no CORS group of its own, so the cross-origin guard EnableCORS brings to /v1 is mounted here.
 	mcpGroup.Use(ginweb.RejectCrossOriginWrites(ginweb.CrossOriginOptions{DevMode: app.Config.DevMode, Log: app.Log}))
 	mcpGroup.Use(CombinedAuthMiddleware(oidcAuthVerifier, app.Storage, app.Log, app.Config.devUser(), app.Config.ZoneEvents.IngestSubject))
+	mcpGroup.Use(platformServiceMiddleware(app))
 	mcpGroup.Use(ActAsMiddleware(app.Config.DnsPolicyConfig.SuperAdminEmails, app.Log))
 	mcpGroup.Use(groupAccessMiddleware(app))
 	RegisterMCPRoutes(mcpGroup, app)
@@ -260,6 +269,13 @@ func logAppConfig(appConfig AppConfig, log *zap.SugaredLogger) {
 		appConfig.Storage.DbConnectionString = redact.ConnString(appConfig.Storage.DbConnectionString)
 		appConfig.ZoneEvents.IngestToken = redact.Secret(appConfig.ZoneEvents.IngestToken)
 		appConfig.RoleProvider.Token = redact.Secret(appConfig.RoleProvider.Token)
+		// A copy: the slice shares its array with the configuration the app runs on.
+		services := make([]PlatformService, len(appConfig.PlatformServices))
+		for i, s := range appConfig.PlatformServices {
+			s.Token = redact.Secret(s.Token)
+			services[i] = s
+		}
+		appConfig.PlatformServices = services
 		// In production mode, we use a compact JSON format without indentation
 		appConfigJson, err = json.Marshal(appConfig)
 	}

@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -179,6 +180,8 @@ type AppConfig struct {
 	DnsPolicyConfig DnsPolicyConfig         `json:"dns_policy_config"`
 	ZoneEvents      ZoneEventsConfig        `json:"zone_events_config"`
 	CaaCheck        CaaCheckConfig          `json:"caa_check_config"`
+	// PlatformServices are the services owners can share a zone with (PLATFORM_SERVICES, tokens from PLATFORM_SERVICE_TOKEN_<ID>); see PlatformService.
+	PlatformServices []PlatformService `json:"platform_services"`
 	// Path to the initial data script file (JavaScript) to run on startup
 	InitialDataScriptPath string `json:"initial_data_script_path,omitempty"`
 	// Flag indicating if the application is running in development mode
@@ -291,6 +294,11 @@ func GetAppConfigFromEnvironment() (AppConfig, error) {
 	}
 
 	//Validate the configuration
+	if err != nil {
+		return AppConfig{}, err
+	}
+
+	appConfig.PlatformServices, err = parsePlatformServices(envconf.String("PLATFORM_SERVICES", ""), os.Getenv, appConfig.ZoneEvents.IngestSubject)
 	if err != nil {
 		return AppConfig{}, err
 	}

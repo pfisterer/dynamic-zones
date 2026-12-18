@@ -69,6 +69,8 @@ type PolicyRule struct {
 	// added via GORM AutoMigrate (new column, defaults to false -> backfills
 	// existing rules to false, preserving the old single-owner behaviour).
 	SharingAllowed bool `gorm:"not null;default:false" json:"sharing_allowed"`
+	// PlatformSharingDisabled is the rule's kill switch for sharing its zones with a platform service (ZonePlatformShare, e.g. the Kubernetes service that writes the DNS records of a cluster). Off = allowed, which is the default: sharing with a platform service hands a key to a service the platform runs, not to another person, so it does not depend on SharingAllowed. Turning it on removes the existing platform shares of the rule's zones (prunePlatformShares). Added via GORM AutoMigrate (new column, defaults to false).
+	PlatformSharingDisabled bool `gorm:"not null;default:false" json:"platform_sharing_disabled"`
 	// Deprecated keeps a rule for the zones it already granted but offers no new ones: an existing zone that matches it stays covered (not orphaned, fully manageable, subzones below it if AllowSubdomains), but nobody can create or join a zone that only a deprecated rule covers. Used when a newer rule (e.g. %l next to %u) should be the only one handing out new zones. Added via GORM AutoMigrate (new column, defaults to false, so existing rules behave as before).
 	Deprecated  bool      `gorm:"not null;default:false" json:"deprecated"`
 	Description string    `gorm:"type:text;default:null" json:"description,omitempty"`
@@ -146,7 +148,7 @@ func NewStorage(dbType string, connectionString string, log *zap.SugaredLogger) 
 	sqlDB.SetMaxOpenConns(10)
 	sqlDB.SetMaxIdleConns(5)
 
-	err = db.AutoMigrate(&Zone{}, &PolicyRule{}, &DelegationPolicy{}, &ZoneEvent{}, &ZoneGroupShare{})
+	err = db.AutoMigrate(&Zone{}, &PolicyRule{}, &DelegationPolicy{}, &ZoneEvent{}, &ZoneGroupShare{}, &ZonePlatformShare{})
 	if err != nil {
 		return nil, fmt.Errorf("storage.NewStorage: Failed to auto-migrate database: %w", err)
 	}
@@ -396,7 +398,7 @@ func (s *Storage) PolicyUpdate(rule *PolicyRule) (*PolicyRule, error) {
 	// field here also forces GORM to write its ZERO value (Updates skips zero fields of a
 	// struct otherwise) — required for booleans like SharingAllowed/AllowSubdomains so
 	// that toggling them OFF actually persists (SEC #9: sharing must be revocable).
-	result := s.db.Model(rule).Select("ZonePattern", "ZoneSoa", "TargetUserFilter", "AllowSubdomains", "Description", "SharingAllowed", "Deprecated").Updates(rule)
+	result := s.db.Model(rule).Select("ZonePattern", "ZoneSoa", "TargetUserFilter", "AllowSubdomains", "Description", "SharingAllowed", "PlatformSharingDisabled", "Deprecated").Updates(rule)
 
 	if result.Error != nil {
 		return nil, fmt.Errorf("storage.Update: Failed to update rule %d: %w", rule.ID, result.Error)

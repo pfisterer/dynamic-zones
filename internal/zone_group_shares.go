@@ -180,7 +180,8 @@ func (app *AppData) syncGroupAccessThrottled(ctx context.Context, user string) {
 func groupAccessMiddleware(app *AppData) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if v, ok := c.Get(UserDataKey); ok {
-			if user, ok := v.(*UserClaims); ok && user != nil {
+			// A platform service holds no groups; asking the role provider about it on every read would only cost.
+			if user, ok := v.(*UserClaims); ok && user != nil && !isPlatformIdentity(user.Identity()) {
 				app.syncGroupAccessThrottled(c.Request.Context(), user.Identity())
 			}
 		}

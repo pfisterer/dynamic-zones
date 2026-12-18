@@ -207,6 +207,20 @@ spec:
                   key: zone-events-ingest-token
                   optional: true
 
+            # Platform services zones can be shared with; the list goes in without tokens, each token comes from the Secret key platform-service-token-<id> (optional, like the ingest token).
+            {{- with .Values.dynamicZonesAPI.platformServices }}
+            - name: PLATFORM_SERVICES
+              value: {{ include "dynamic-zones.platformServicesJson" . | quote }}
+            {{- range . }}
+            - name: PLATFORM_SERVICE_TOKEN_{{ .id | upper | replace "-" "_" }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: platform-service-token-{{ .id }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+
             # Role provider: group entries (group:<id>, group:<id>#<relation>) in
             # user filters. Off without a URL. The read token is `optional`, like
             # the ingest token above, so an existingSecret without the key does

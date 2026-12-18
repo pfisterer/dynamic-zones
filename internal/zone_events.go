@@ -343,7 +343,6 @@ func (l *ingestLimiter) allow(now time.Time) bool {
 // by rotation of the configured value, not by the clock, and LastUsedAt shows
 // whether it is alive.
 func ReconcileZoneEventsIngestToken(storage *Storage, cfg ZoneEventsConfig) error {
-	ctx := context.Background()
 	subject := strings.TrimSpace(cfg.IngestSubject)
 	secret := strings.TrimSpace(cfg.IngestToken)
 
@@ -354,33 +353,36 @@ func ReconcileZoneEventsIngestToken(storage *Storage, cfg ZoneEventsConfig) erro
 		return nil
 	}
 
+	return reconcileProvisionedToken(storage, "zone-events", "the ingest token", subject, secret, "zone-events ingest (provisioned from configuration at startup)")
+}
+
+// reconcileProvisionedToken makes the tokens of `subject` match the configured `secret`: every token the subject owns is removed (the subject is reserved for the mechanism that provisions it, so they are ours to replace — this also drops a token whose value was rotated away), and with a secret set exactly that one is stored, never expiring (zero ExpiresAt). An empty secret revokes. Shared by the zone-events ingest token and the tokens of the platform services. scope and what only name the credential in errors.
+func reconcileProvisionedToken(storage *Storage, scope, what, subject, secret, description string) error {
+	ctx := context.Background()
 	store := tokengorm.NewStore(storage.db)
 
-	// The subject is reserved for this mechanism, so everything it owns is
-	// ours to replace. This also removes a token whose value was rotated away.
 	existing, err := store.BySubject(ctx, subject)
 	if err != nil {
-		return fmt.Errorf("zone-events: listing tokens of %q: %w", subject, err)
+		return fmt.Errorf("%s: listing tokens of %q: %w", scope, subject, err)
 	}
 	for _, rec := range existing {
 		if err := store.Delete(ctx, subject, rec.ID); err != nil {
-			return fmt.Errorf("zone-events: removing stale token %d of %q: %w", rec.ID, subject, err)
+			return fmt.Errorf("%s: removing stale token %d of %q: %w", scope, rec.ID, subject, err)
 		}
 	}
 
 	if secret == "" {
-		// Ingest disabled; any previously provisioned token is revoked above.
 		return nil
 	}
 
 	// The middleware routes a credential to the token store by its prefix; a
 	// configured value without it would be treated as an OIDC JWT and could
-	// never authenticate. Fail at startup, not at the first webhook.
+	// never authenticate. Fail at startup, not at the first request.
 	if !strings.HasPrefix(secret, ApiTokenPrefix) {
-		return fmt.Errorf("zone-events: the ingest token must start with %q", ApiTokenPrefix)
+		return fmt.Errorf("%s: %s must start with %q", scope, what, ApiTokenPrefix)
 	}
 	if len(secret) < len(ApiTokenPrefix)+16 {
-		return fmt.Errorf("zone-events: the ingest token is too short to be a credential")
+		return fmt.Errorf("%s: %s is too short to be a credential", scope, what)
 	}
 
 	display := secret
@@ -393,11 +395,11 @@ func ReconcileZoneEventsIngestToken(storage *Storage, cfg ZoneEventsConfig) erro
 		Hash:        token.Hash(secret),
 		Prefix:      display,
 		ReadOnly:    false,
-		Description: "zone-events ingest (provisioned from configuration at startup)",
+		Description: description,
 		CreatedAt:   time.Now(),
 		// Zero ExpiresAt = never expires.
 	}); err != nil {
-		return fmt.Errorf("zone-events: provisioning the ingest token for %q: %w", subject, err)
+		return fmt.Errorf("%s: provisioning %s for %q: %w", scope, what, subject, err)
 	}
 	return nil
 }

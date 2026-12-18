@@ -82,3 +82,14 @@ checksum/values: {{ .Values | toJson | sha256sum }}
 # 2. Responds to the path of the Templates (as a string)
 checksum/all-templates: {{ .Template.BasePath | sha256sum }}
 {{- end }}
+
+{{/*
+The platform services as JSON for PLATFORM_SERVICES, without their tokens (those come from the Secret).
+*/}}
+{{- define "dynamic-zones.platformServicesJson" -}}
+{{- $out := list -}}
+{{- range . -}}
+{{- $out = append $out (omit . "token") -}}
+{{- end -}}
+{{- $out | toJson -}}
+{{- end -}}

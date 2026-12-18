@@ -78,13 +78,14 @@ func (p *JavaScriptEngine) createRuleWrapper() func(goja.FunctionCall) goja.Valu
 
 		// Extract fields from the JavaScript object
 		req := PolicyRuleRequest{
-			ZonePattern:      toString(obj.Get("zone_pattern")),
-			ZoneSoa:          toString(obj.Get("zone_soa")),
-			TargetUserFilter: toString(obj.Get("target_user_filter")),
-			AllowSubdomains:  toBool(obj.Get("allow_subdomains")),
-			SharingAllowed:   toBool(obj.Get("sharing_allowed")),
-			Deprecated:       toBool(obj.Get("deprecated")),
-			Description:      toString(obj.Get("description")),
+			ZonePattern:             toString(obj.Get("zone_pattern")),
+			ZoneSoa:                 toString(obj.Get("zone_soa")),
+			TargetUserFilter:        toString(obj.Get("target_user_filter")),
+			AllowSubdomains:         toBool(obj.Get("allow_subdomains")),
+			SharingAllowed:          toBool(obj.Get("sharing_allowed")),
+			PlatformSharingDisabled: toBool(obj.Get("platform_sharing_disabled")),
+			Deprecated:              toBool(obj.Get("deprecated")),
+			Description:             toString(obj.Get("description")),
 		}
 
 		result, err := p.app.PolicyCreateRule(req)
@@ -111,13 +112,14 @@ func (p *JavaScriptEngine) updateRuleWrapper() func(goja.FunctionCall) goja.Valu
 
 		// Extract fields from the JavaScript object
 		req := PolicyRuleRequest{
-			ZonePattern:      toString(obj.Get("zone_pattern")),
-			ZoneSoa:          toString(obj.Get("zone_soa")),
-			TargetUserFilter: toString(obj.Get("target_user_filter")),
-			AllowSubdomains:  toBool(obj.Get("allow_subdomains")),
-			SharingAllowed:   toBool(obj.Get("sharing_allowed")),
-			Deprecated:       toBool(obj.Get("deprecated")),
-			Description:      toString(obj.Get("description")),
+			ZonePattern:             toString(obj.Get("zone_pattern")),
+			ZoneSoa:                 toString(obj.Get("zone_soa")),
+			TargetUserFilter:        toString(obj.Get("target_user_filter")),
+			AllowSubdomains:         toBool(obj.Get("allow_subdomains")),
+			SharingAllowed:          toBool(obj.Get("sharing_allowed")),
+			PlatformSharingDisabled: toBool(obj.Get("platform_sharing_disabled")),
+			Deprecated:              toBool(obj.Get("deprecated")),
+			Description:             toString(obj.Get("description")),
 		}
 
 		result, err := p.app.PolicyUpdateRule(id, req)
@@ -279,6 +281,7 @@ func (p *JavaScriptEngine) policyRuleToJSObject(rule *PolicyRule) goja.Value {
 	obj.Set("target_user_filter", rule.TargetUserFilter)
 	obj.Set("allow_subdomains", rule.AllowSubdomains)
 	obj.Set("sharing_allowed", rule.SharingAllowed)
+	obj.Set("platform_sharing_disabled", rule.PlatformSharingDisabled)
 	obj.Set("deprecated", rule.Deprecated)
 	obj.Set("description", rule.Description)
 	obj.Set("created_at", rule.CreatedAt.String())

@@ -141,31 +141,33 @@ type mcpZone struct {
 	// Exists means the caller manages it: it was created AND they own it. A
 	// zone their policy grants but nobody created yet has exists=false, and is
 	// what create_zone is for.
-	Exists          bool     `json:"exists" jsonschema:"true if the zone exists and the caller owns it"`
-	CanJoin         bool     `json:"can_join,omitempty" jsonschema:"the zone exists, sharing is on and the caller may join it as a co-owner"`
-	TakenBySomeone  bool     `json:"taken_by_someone_else,omitempty" jsonschema:"someone else created it and sharing is off"`
-	AllowSubdomains bool     `json:"allow_subdomains" jsonschema:"whether delegated subzones may be created under it"`
-	SharingAllowed  bool     `json:"sharing_allowed" jsonschema:"whether it may be shared with further owners"`
-	Parent          string   `json:"parent,omitempty" jsonschema:"for a subzone, the zone it is delegated under"`
-	ZoneSoa         string   `json:"zone_soa,omitempty" jsonschema:"for a top-level zone, the zone it was given out of (its policy rule's zone_soa, e.g. users.dhbw.site); empty for subzones"`
-	Owners          []string `json:"owners,omitempty" jsonschema:"who manages it; only visible to an owner"`
-	Creator         string   `json:"creator,omitempty" jsonschema:"which owner created it: the only one who may delete it or remove other owners; only visible to an owner"`
-	Deprecated      bool     `json:"deprecated,omitempty" jsonschema:"the zone comes from a deprecated rule: it keeps working, but that rule offers no new zones"`
+	Exists           bool     `json:"exists" jsonschema:"true if the zone exists and the caller owns it"`
+	CanJoin          bool     `json:"can_join,omitempty" jsonschema:"the zone exists, sharing is on and the caller may join it as a co-owner"`
+	TakenBySomeone   bool     `json:"taken_by_someone_else,omitempty" jsonschema:"someone else created it and sharing is off"`
+	AllowSubdomains  bool     `json:"allow_subdomains" jsonschema:"whether delegated subzones may be created under it"`
+	SharingAllowed   bool     `json:"sharing_allowed" jsonschema:"whether it may be shared with further owners"`
+	PlatformServices []string `json:"platform_services,omitempty" jsonschema:"ids of the platform services the zone is shared with (each holds its own key of the zone); only visible to an owner"`
+	Parent           string   `json:"parent,omitempty" jsonschema:"for a subzone, the zone it is delegated under"`
+	ZoneSoa          string   `json:"zone_soa,omitempty" jsonschema:"for a top-level zone, the zone it was given out of (its policy rule's zone_soa, e.g. users.dhbw.site); empty for subzones"`
+	Owners           []string `json:"owners,omitempty" jsonschema:"who manages it; only visible to an owner"`
+	Creator          string   `json:"creator,omitempty" jsonschema:"which owner created it: the only one who may delete it or remove other owners; only visible to an owner"`
+	Deprecated       bool     `json:"deprecated,omitempty" jsonschema:"the zone comes from a deprecated rule: it keeps working, but that rule offers no new zones"`
 }
 
 func toMCPZone(z ZoneStatus) mcpZone {
 	return mcpZone{
-		Name:            z.Name,
-		Exists:          z.Exists,
-		CanJoin:         z.CanJoin,
-		TakenBySomeone:  z.AlreadyTakenBySomeoneElse,
-		AllowSubdomains: z.AllowSubdomains,
-		SharingAllowed:  z.SharingAllowed,
-		Parent:          z.Parent,
-		ZoneSoa:         z.ZoneSoa,
-		Owners:          z.Owners,
-		Creator:         z.Creator,
-		Deprecated:      z.Deprecated,
+		Name:             z.Name,
+		Exists:           z.Exists,
+		CanJoin:          z.CanJoin,
+		TakenBySomeone:   z.AlreadyTakenBySomeoneElse,
+		AllowSubdomains:  z.AllowSubdomains,
+		SharingAllowed:   z.SharingAllowed,
+		PlatformServices: z.PlatformServices,
+		Parent:           z.Parent,
+		ZoneSoa:          z.ZoneSoa,
+		Owners:           z.Owners,
+		Creator:          z.Creator,
+		Deprecated:       z.Deprecated,
 	}
 }
 
@@ -234,13 +236,14 @@ type mcpOwnerInput struct {
 }
 
 type mcpRuleInput struct {
-	ZonePattern      string `json:"zone_pattern" jsonschema:"the zone names this rule grants, e.g. %u.users.dhbw.site where %u is the user's e-mail address made DNS-compliant (dennis@dhbw.de → dennis-at-dhbw-de), or %l-stma.users.dhbw.site where %l is only its local part (s252690@student.dhbw-mannheim.de → s252690); when the name is already somebody else's zone (with %l two people can be granted the same name), the later person is offered the name with a short hash of their address appended"`
-	ZoneSoa          string `json:"zone_soa" jsonschema:"the base zone this nameserver is authoritative for, e.g. users.dhbw.site"`
-	TargetUserFilter string `json:"target_user_filter" jsonschema:"which users it applies to, comma-separated: e-mail addresses, patterns such as *@dhbw.de, and role-provider tokens user:<email>, group:<id> or group:<id>#<relation>"`
-	AllowSubdomains  bool   `json:"allow_subdomains,omitempty" jsonschema:"let owners create delegated subzones below the granted zone"`
-	SharingAllowed   bool   `json:"sharing_allowed,omitempty" jsonschema:"let the granted zone be shared with further owners"`
-	Deprecated       bool   `json:"deprecated,omitempty" jsonschema:"keep the zones this rule already granted working, but offer no new ones (e.g. an old %u rule next to a new %l rule); an update without it switches it off"`
-	Description      string `json:"description,omitempty" jsonschema:"a note about what this rule is for"`
+	ZonePattern             string `json:"zone_pattern" jsonschema:"the zone names this rule grants, e.g. %u.users.dhbw.site where %u is the user's e-mail address made DNS-compliant (dennis@dhbw.de → dennis-at-dhbw-de), or %l-stma.users.dhbw.site where %l is only its local part (s252690@student.dhbw-mannheim.de → s252690); when the name is already somebody else's zone (with %l two people can be granted the same name), the later person is offered the name with a short hash of their address appended"`
+	ZoneSoa                 string `json:"zone_soa" jsonschema:"the base zone this nameserver is authoritative for, e.g. users.dhbw.site"`
+	TargetUserFilter        string `json:"target_user_filter" jsonschema:"which users it applies to, comma-separated: e-mail addresses, patterns such as *@dhbw.de, and role-provider tokens user:<email>, group:<id> or group:<id>#<relation>"`
+	AllowSubdomains         bool   `json:"allow_subdomains,omitempty" jsonschema:"let owners create delegated subzones below the granted zone"`
+	SharingAllowed          bool   `json:"sharing_allowed,omitempty" jsonschema:"let the granted zone be shared with further owners"`
+	PlatformSharingDisabled bool   `json:"platform_sharing_disabled,omitempty" jsonschema:"forbid sharing the granted zones with a platform service (on by default); turning it on removes existing platform shares of these zones; an update without it switches the kill switch off again"`
+	Deprecated              bool   `json:"deprecated,omitempty" jsonschema:"keep the zones this rule already granted working, but offer no new ones (e.g. an old %u rule next to a new %l rule); an update without it switches it off"`
+	Description             string `json:"description,omitempty" jsonschema:"a note about what this rule is for"`
 }
 
 type mcpRuleUpdateInput struct {
@@ -564,13 +567,14 @@ func registerSharingTools(s *mcp.Server, app *AppData, caller mcpCaller) {
 func registerPolicyTools(s *mcp.Server, app *AppData, caller mcpCaller) {
 	toRuleRequest := func(in mcpRuleInput) PolicyRuleRequest {
 		return PolicyRuleRequest{
-			ZonePattern:      in.ZonePattern,
-			ZoneSoa:          in.ZoneSoa,
-			TargetUserFilter: in.TargetUserFilter,
-			AllowSubdomains:  in.AllowSubdomains,
-			SharingAllowed:   in.SharingAllowed,
-			Deprecated:       in.Deprecated,
-			Description:      in.Description,
+			ZonePattern:             in.ZonePattern,
+			ZoneSoa:                 in.ZoneSoa,
+			TargetUserFilter:        in.TargetUserFilter,
+			AllowSubdomains:         in.AllowSubdomains,
+			SharingAllowed:          in.SharingAllowed,
+			PlatformSharingDisabled: in.PlatformSharingDisabled,
+			Deprecated:              in.Deprecated,
+			Description:             in.Description,
 		}
 	}
 

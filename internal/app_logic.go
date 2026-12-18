@@ -36,6 +36,8 @@ type PolicyRuleRequest struct {
 	TargetUserFilter string `json:"target_user_filter" binding:"required"`
 	AllowSubdomains  bool   `json:"allow_subdomains"`
 	SharingAllowed   bool   `json:"sharing_allowed"`
+	// PlatformSharingDisabled forbids sharing the rule's zones with a platform service (see PolicyRule.PlatformSharingDisabled); false = allowed.
+	PlatformSharingDisabled bool `json:"platform_sharing_disabled"`
 	// Deprecated: existing zones of the rule keep working, but it offers no new zones (see PolicyRule.Deprecated).
 	Deprecated  bool   `json:"deprecated"`
 	Description string `json:"description"`
@@ -173,7 +175,7 @@ func (app *AppData) policyZoneAllowed(zone string, p principal, optimistic bool)
 		app.Log.Debugf("User %s is allowed to use subzone %s under %s", user.Identity(), zone, bestParent.Zone)
 		// Delegate the subzone under its parent (ZoneSOA = parent zone); the
 		// subzone inherits the parent's sharing setting.
-		return true, &ZoneResponse{Zone: zone, ZoneSOA: bestParent.Zone, AllowSubdomains: true, SharingAllowed: bestParent.SharingAllowed, Subzone: true}, nil
+		return true, &ZoneResponse{Zone: zone, ZoneSOA: bestParent.Zone, AllowSubdomains: true, SharingAllowed: bestParent.SharingAllowed, PlatformSharingAllowed: bestParent.PlatformSharingAllowed, Subzone: true}, nil
 	}
 
 	app.Log.Debugf("User %s is not allowed to use zone %s", user.Identity(), zone)
@@ -211,13 +213,14 @@ func (app *AppData) PolicyCreateRule(req PolicyRuleRequest) (*PolicyRule, error)
 
 	// Create and store the new rule
 	newRule := PolicyRule{
-		ZonePattern:      req.ZonePattern,
-		ZoneSoa:          req.ZoneSoa,
-		TargetUserFilter: req.TargetUserFilter,
-		AllowSubdomains:  req.AllowSubdomains,
-		SharingAllowed:   req.SharingAllowed,
-		Deprecated:       req.Deprecated,
-		Description:      req.Description,
+		ZonePattern:             req.ZonePattern,
+		ZoneSoa:                 req.ZoneSoa,
+		TargetUserFilter:        req.TargetUserFilter,
+		AllowSubdomains:         req.AllowSubdomains,
+		SharingAllowed:          req.SharingAllowed,
+		PlatformSharingDisabled: req.PlatformSharingDisabled,
+		Deprecated:              req.Deprecated,
+		Description:             req.Description,
 	}
 
 	app.Log.Infof("Storing new policy rule: %+v", newRule)
@@ -226,6 +229,7 @@ func (app *AppData) PolicyCreateRule(req PolicyRuleRequest) (*PolicyRule, error)
 		app.Log.Errorf("Error storing policy rule: %v", err)
 		return nil, err
 	}
+	app.prunePlatformSharesAfterRuleChange()
 
 	return createdRule, nil
 }
@@ -254,6 +258,7 @@ func (app *AppData) PolicyUpdateRule(id int64, req PolicyRuleRequest) (*PolicyRu
 	existingRule.TargetUserFilter = req.TargetUserFilter
 	existingRule.AllowSubdomains = req.AllowSubdomains
 	existingRule.SharingAllowed = req.SharingAllowed
+	existingRule.PlatformSharingDisabled = req.PlatformSharingDisabled
 	existingRule.Deprecated = req.Deprecated
 	existingRule.Description = req.Description
 
@@ -266,6 +271,8 @@ func (app *AppData) PolicyUpdateRule(id int64, req PolicyRuleRequest) (*PolicyRu
 		}
 		return nil, fmt.Errorf("failed to update rule: %w", err)
 	}
+	// Switching platform sharing off takes the keys away from the services now, not at the next restart.
+	app.prunePlatformSharesAfterRuleChange()
 
 	return updatedRule, nil
 }
@@ -280,6 +287,7 @@ func (app *AppData) PolicyDeleteRule(id int64) error {
 		}
 		return fmt.Errorf("failed to delete rule: %w", err)
 	}
+	app.prunePlatformSharesAfterRuleChange()
 
 	return nil
 }
@@ -291,6 +299,10 @@ func (app *AppData) PolicyDeleteRule(id int64) error {
 //
 // readOnly is the caller's credential: a read-only API token gets the zone without its TSIG key and without the external-dns values (which embed the key). The key may write the zone, so handing it to a token that may only read would make "read-only" a formality.
 func (app *AppData) ZoneGet(ctx context.Context, user *UserClaims, zone, externalDnsVersion string, readOnly bool) (int, any, error) {
+	// A platform service is no owner: it gets a zone shared with it, with its own key, and nothing about the owners.
+	if svc := app.platformServiceOf(user); svc != nil {
+		return app.platformZoneGet(ctx, svc, zone, externalDnsVersion)
+	}
 	username := user.Identity()
 
 	// The zone must have been created by someone.
@@ -352,13 +364,24 @@ func (app *AppData) ZoneGet(ctx context.Context, user *UserClaims, zone, externa
 		return errorResult(http.StatusInternalServerError, msg.T("Die Freigaben der Zone ließen sich nicht laden.", "The shares of the zone could not be loaded."), fmt.Errorf("app.getZone: %w", err))
 	}
 
+	platformServices, err := app.zonePlatformServices(zone)
+	if err != nil {
+		return errorResult(http.StatusInternalServerError, msg.T("Die Freigaben der Zone ließen sich nicht laden.", "The shares of the zone could not be loaded."), fmt.Errorf("app.getZone: %w", err))
+	}
+	platformSharingAllowed, err := app.zonePlatformSharingAllowed(zone)
+	if err != nil {
+		return errorResult(http.StatusInternalServerError, msg.T("Ob die Zone mit einem Plattformdienst geteilt werden darf, ließ sich nicht prüfen.", "Whether the zone may be shared with a platform service could not be checked."), fmt.Errorf("app.getZone: %w", err))
+	}
+
 	body := gin.H{
-		"zoneData":        pdnsZone,
-		"owners":          owners,
-		"creator":         creator,
-		"groups":          groups,
-		"via":             via,
-		"sharing_allowed": sharingAllowed,
+		"zoneData":                 pdnsZone,
+		"owners":                   owners,
+		"creator":                  creator,
+		"groups":                   groups,
+		"via":                      via,
+		"sharing_allowed":          sharingAllowed,
+		"platform_services":        platformServices,
+		"platform_sharing_allowed": platformSharingAllowed,
 	}
 	if !readOnly {
 		body["externalDnsValuesYaml"] = valuesYaml
@@ -391,6 +414,11 @@ func (app *AppData) ZoneDelete(ctx context.Context, username, zone string) (int,
 			fmt.Errorf("app.ZoneDelete: %w", err))
 	}
 	if err := app.Storage.DeleteGroupSharesOfZone(zone); err != nil {
+		return errorResult(http.StatusInternalServerError, msg.T("Die Freigaben der Zone ließen sich nicht löschen.", "The shares of the zone could not be deleted."),
+			fmt.Errorf("app.ZoneDelete: %w", err))
+	}
+	// The services' keys went with the pdns zone above, like the owners'.
+	if err := app.Storage.DeletePlatformSharesOfZone(zone); err != nil {
 		return errorResult(http.StatusInternalServerError, msg.T("Die Freigaben der Zone ließen sich nicht löschen.", "The shares of the zone could not be deleted."),
 			fmt.Errorf("app.ZoneDelete: %w", err))
 	}
@@ -465,7 +493,11 @@ func (app *AppData) ownersResult(zone string) (int, any, error) {
 	if err != nil {
 		return errorResult(http.StatusInternalServerError, msg.T("Die Freigaben der Zone ließen sich nicht laden.", "The shares of the zone could not be loaded."), err)
 	}
-	return http.StatusOK, gin.H{"owners": owners, "creator": creator, "groups": groups, "via": via}, nil
+	platformServices, err := app.zonePlatformServices(zone)
+	if err != nil {
+		return errorResult(http.StatusInternalServerError, msg.T("Die Freigaben der Zone ließen sich nicht laden.", "The shares of the zone could not be loaded."), err)
+	}
+	return http.StatusOK, gin.H{"owners": owners, "creator": creator, "groups": groups, "via": via, "platform_services": platformServices}, nil
 }
 
 // zoneAuthority is what the caller may do with a zone: whether they own it, whether they created it, and whether they are a super admin (who may do what a creator may, on any zone).
@@ -538,6 +570,10 @@ func (app *AppData) ZoneAddOwner(ctx context.Context, caller *UserClaims, zone, 
 	newOwner = strings.ToLower(strings.TrimSpace(newOwner))
 	if _, err := mail.ParseAddress(newOwner); err != nil {
 		return errorResult(http.StatusBadRequest, msg.T("Ungültige E-Mail-Adresse des Eigentümers.", "Invalid e-mail address of the owner."), fmt.Errorf("app.ZoneAddOwner: %w", err))
+	}
+	// A platform service is never an owner; it gets a zone through PUT /v1/zones/{zone}/platform/{service}.
+	if isPlatformIdentity(newOwner) {
+		return errorResult(http.StatusBadRequest, msg.T("Ein Plattformdienst wird nicht Eigentümer; dafür die Zone mit dem Dienst teilen.", "A platform service does not become an owner; share the zone with the service instead."), nil)
 	}
 
 	isOwner, err := app.Storage.IsZoneOwner(caller.Identity(), zone)
@@ -676,6 +712,12 @@ func (app *AppData) ZoneRotateKeys(ctx context.Context, caller *UserClaims, zone
 		if len(owners) == 0 {
 			return errorResult(http.StatusNotFound, msg.T("Die Zone gibt es nicht.", "The zone does not exist."), nil)
 		}
+		// The platform services' keys too: a suspected compromise does not stop at the owners. The services notice the new key on their next read.
+		services, err := app.platformShareSubjects(zone)
+		if err != nil {
+			return errorResult(http.StatusInternalServerError, msg.T("Die Freigaben der Zone ließen sich nicht laden.", "The shares of the zone could not be loaded."), err)
+		}
+		owners = append(owners, services...)
 	}
 	if err := app.PowerDns.RotateZoneKeys(ctx, zone, owners); err != nil {
 		return errorResult(http.StatusInternalServerError, msg.T("Die Schlüssel ließen sich nicht erneuern.", "The keys could not be renewed."), err)
@@ -1250,11 +1292,12 @@ func ruleToZoneResponse(rule PolicyRule, identity string, expand func(pattern, i
 		return ZoneResponse{}, false
 	}
 	return ZoneResponse{
-		Zone:            zone,
-		ZoneSOA:         normalizeZone(rule.ZoneSoa),
-		AllowSubdomains: rule.AllowSubdomains,
-		SharingAllowed:  rule.SharingAllowed,
-		Deprecated:      rule.Deprecated,
+		Zone:                   zone,
+		ZoneSOA:                normalizeZone(rule.ZoneSoa),
+		AllowSubdomains:        rule.AllowSubdomains,
+		SharingAllowed:         rule.SharingAllowed,
+		PlatformSharingAllowed: !rule.PlatformSharingDisabled,
+		Deprecated:             rule.Deprecated,
 	}, true
 }
 
@@ -1301,6 +1344,9 @@ func rulesToUserZonesWith(rules []PolicyRule, identity string, expand func(patte
 // have", and more than one kind of caller asks that question — the REST route
 // and the MCP tool both, and neither should own the logic.
 func (app *AppData) ZoneList(user *UserClaims) ([]ZoneStatus, error) {
+	if svc := app.platformServiceOf(user); svc != nil {
+		return app.platformZoneList(svc)
+	}
 	userZones, err := app.PolicyGetUserZones(user)
 	if err != nil {
 		return nil, fmt.Errorf("get user zones: %w", err)
@@ -1351,6 +1397,8 @@ func (app *AppData) ZoneList(user *UserClaims) ([]ZoneStatus, error) {
 			AlreadyTakenBySomeoneElse: existsInStorage && !isOwner && !zone.SharingAllowed,
 			AllowSubdomains:           zone.AllowSubdomains,
 			SharingAllowed:            zone.SharingAllowed,
+			PlatformSharingAllowed:    existsInStorage && isOwner && zone.PlatformSharingAllowed,
+			PlatformServices:          app.listPlatform(zone.Zone, existsInStorage && isOwner),
 			Owners:                    owners,
 			Creator:                   creator,
 			ZoneSoa:                   zone.ZoneSOA,
@@ -1362,10 +1410,12 @@ func (app *AppData) ZoneList(user *UserClaims) ([]ZoneStatus, error) {
 	// zone) so a caller can show them indented under their parent.
 	baseNames := make(map[string]bool, len(userZones))
 	baseSharing := make(map[string]bool, len(userZones))
+	basePlatform := make(map[string]bool, len(userZones))
 	allowSubBases := make([]string, 0)
 	for _, z := range userZones {
 		baseNames[z.Zone] = true
 		baseSharing[z.Zone] = z.SharingAllowed
+		basePlatform[z.Zone] = z.PlatformSharingAllowed
 		if z.AllowSubdomains {
 			allowSubBases = append(allowSubBases, z.Zone)
 		}
@@ -1393,6 +1443,7 @@ func (app *AppData) ZoneList(user *UserClaims) ([]ZoneStatus, error) {
 		if def != nil && def.AllowSubdomains {
 			allowSubBases = append(allowSubBases, cz.Zone)
 			baseSharing[cz.Zone] = def.SharingAllowed
+			basePlatform[cz.Zone] = def.PlatformSharingAllowed
 		}
 	}
 
@@ -1426,31 +1477,35 @@ func (app *AppData) ZoneList(user *UserClaims) ([]ZoneStatus, error) {
 			}
 			groups, via := app.listSharing(cz.Zone, true)
 			zonesWithStatus = append(zonesWithStatus, ZoneStatus{
-				Groups:          groups,
-				Via:             via[user.Identity()],
-				OwnersVia:       via,
-				Name:            cz.Zone,
-				Exists:          true,
-				AllowSubdomains: def != nil && def.AllowSubdomains,
-				SharingAllowed:  def != nil && def.SharingAllowed,
-				Owners:          zOwners,
-				Creator:         zCreator,
-				ZoneSoa:         soa,
+				Groups:                 groups,
+				Via:                    via[user.Identity()],
+				OwnersVia:              via,
+				Name:                   cz.Zone,
+				Exists:                 true,
+				AllowSubdomains:        def != nil && def.AllowSubdomains,
+				SharingAllowed:         def != nil && def.SharingAllowed,
+				PlatformSharingAllowed: def != nil && def.PlatformSharingAllowed,
+				PlatformServices:       app.listPlatform(cz.Zone, true),
+				Owners:                 zOwners,
+				Creator:                zCreator,
+				ZoneSoa:                soa,
 			})
 			continue
 		}
 		groups, via := app.listSharing(cz.Zone, true)
 		zonesWithStatus = append(zonesWithStatus, ZoneStatus{
-			Groups:          groups,
-			Via:             via[user.Identity()],
-			OwnersVia:       via,
-			Name:            cz.Zone,
-			Exists:          true,
-			AllowSubdomains: true,                // subzones inherit the parent's allow_subdomains
-			SharingAllowed:  baseSharing[parent], // and the parent's sharing setting
-			Parent:          parent,
-			Owners:          zOwners,
-			Creator:         zCreator,
+			Groups:                 groups,
+			Via:                    via[user.Identity()],
+			OwnersVia:              via,
+			Name:                   cz.Zone,
+			Exists:                 true,
+			AllowSubdomains:        true,                // subzones inherit the parent's allow_subdomains
+			SharingAllowed:         baseSharing[parent], // and the parent's sharing setting
+			PlatformSharingAllowed: basePlatform[parent],
+			PlatformServices:       app.listPlatform(cz.Zone, true),
+			Parent:                 parent,
+			Owners:                 zOwners,
+			Creator:                zCreator,
 		})
 	}
 

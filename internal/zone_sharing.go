@@ -219,5 +219,5 @@ func (app *AppData) subzoneDefViaOwnedParent(zone, user string) (*ZoneResponse, 
 	if def == nil || !def.AllowSubdomains {
 		return nil, nil
 	}
-	return &ZoneResponse{Zone: zone, ZoneSOA: parent, AllowSubdomains: true, SharingAllowed: def.SharingAllowed, Subzone: true}, nil
+	return &ZoneResponse{Zone: zone, ZoneSOA: parent, AllowSubdomains: true, SharingAllowed: def.SharingAllowed, PlatformSharingAllowed: def.PlatformSharingAllowed, Subzone: true}, nil
 }
