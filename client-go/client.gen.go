@@ -259,6 +259,11 @@ type AppTokensResponse struct {
 	Tokens *[]AppToken `json:"tokens,omitempty"`
 }
 
+// AppZoneCreatedResponse defines model for app.ZoneCreatedResponse.
+type AppZoneCreatedResponse struct {
+	Success *AppZoneDataResponse `json:"success,omitempty"`
+}
+
 // AppZoneDataResponse defines model for app.ZoneDataResponse.
 type AppZoneDataResponse struct {
 	Zone     *string       `json:"zone,omitempty"`
@@ -321,6 +326,19 @@ type AppZoneEventsResponse struct {
 	Events *[]AppZoneEventInfo `json:"events,omitempty"`
 }
 
+// AppZoneGetResponse defines model for app.ZoneGetResponse.
+type AppZoneGetResponse struct {
+	Creator                *string              `json:"creator,omitempty"`
+	ExternalDnsValuesYaml  *string              `json:"externalDnsValuesYaml,omitempty"`
+	Groups                 *[]string            `json:"groups,omitempty"`
+	Owners                 *[]string            `json:"owners,omitempty"`
+	PlatformServices       *[]string            `json:"platform_services,omitempty"`
+	PlatformSharingAllowed *bool                `json:"platform_sharing_allowed,omitempty"`
+	SharingAllowed         *bool                `json:"sharing_allowed,omitempty"`
+	Via                    *map[string]string   `json:"via,omitempty"`
+	ZoneData               *AppZoneDataResponse `json:"zoneData,omitempty"`
+}
+
 // AppZoneKey defines model for app.ZoneKey.
 type AppZoneKey struct {
 	Algorithm *string `json:"algorithm,omitempty"`
@@ -380,6 +398,15 @@ type AppZoneStatus struct {
 type ListDnsRecordsParams struct {
 	// Zone Zone name
 	Zone string `form:"zone" json:"zone"`
+
+	// XDNSKeyName Name of the zone's TSIG key
+	XDNSKeyName string `json:"X-DNS-Key-Name"`
+
+	// XDNSKeyAlgorithm Algorithm of the zone's TSIG key, e.g. hmac-sha256
+	XDNSKeyAlgorithm string `json:"X-DNS-Key-Algorithm"`
+
+	// XDNSKey The zone's TSIG key (base64)
+	XDNSKey string `json:"X-DNS-Key"`
 }
 
 // CreateDnsRecordJSONRequestBody defines body for CreateDnsRecord for application/json ContentType.
@@ -1193,6 +1220,37 @@ func NewListDnsRecordsRequest(server string, params *ListDnsRecordsParams) (*htt
 	req, err := http.NewRequest("GET", queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-DNS-Key-Name", runtime.ParamLocationHeader, params.XDNSKeyName)
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-DNS-Key-Name", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithLocation("simple", false, "X-DNS-Key-Algorithm", runtime.ParamLocationHeader, params.XDNSKeyAlgorithm)
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-DNS-Key-Algorithm", headerParam1)
+
+		var headerParam2 string
+
+		headerParam2, err = runtime.StyleParamWithLocation("simple", false, "X-DNS-Key", runtime.ParamLocationHeader, params.XDNSKey)
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-DNS-Key", headerParam2)
+
 	}
 
 	return req, nil
@@ -3106,7 +3164,8 @@ func (r DeleteZoneResponse) StatusCode() int {
 type GetZoneResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *AppZoneDataResponse
+	JSON200      *AppZoneGetResponse
+	JSON403      *map[string]interface{}
 	JSON404      *map[string]interface{}
 	JSON500      *map[string]interface{}
 }
@@ -3130,7 +3189,7 @@ func (r GetZoneResponse) StatusCode() int {
 type CreateZoneResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON201      *AppZoneDataResponse
+	JSON201      *AppZoneCreatedResponse
 	JSON400      *map[string]interface{}
 	JSON403      *map[string]interface{}
 	JSON409      *map[string]interface{}
@@ -4660,11 +4719,18 @@ func ParseGetZoneResponse(rsp *http.Response) (*GetZoneResponse, error) {
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AppZoneDataResponse
+		var dest AppZoneGetResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest map[string]interface{}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest map[string]interface{}
@@ -4700,7 +4766,7 @@ func ParseCreateZoneResponse(rsp *http.Response) (*CreateZoneResponse, error) {
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest AppZoneDataResponse
+		var dest AppZoneCreatedResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

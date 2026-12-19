@@ -127,6 +127,9 @@ func CheckTSIGRequestData(req *DNSRecordRequest) error {
 // @Accept json
 // @Produce json
 // @Param zone query string true "Zone name"
+// @Param X-DNS-Key-Name header string true "Name of the zone's TSIG key"
+// @Param X-DNS-Key-Algorithm header string true "Algorithm of the zone's TSIG key, e.g. hmac-sha256"
+// @Param X-DNS-Key header string true "The zone's TSIG key (base64)"
 // @Success 200 {object} DNSRecordsResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse

@@ -388,6 +388,24 @@ func getZones(app *AppData) gin.HandlerFunc {
 	}
 }
 
+// ZoneCreatedResponse is the answer of POST /v1/zones/{zone}: the new zone with its TSIG key, wrapped in success.
+type ZoneCreatedResponse struct {
+	Success *ZoneDataResponse `json:"success"`
+}
+
+// ZoneGetResponse is the answer of GET /v1/zones/{zone} as ZoneGet builds it: the zone (with its TSIG key, empty for a read-only token) wrapped in zoneData, next to its owners and shares. A platform service gets only zoneData and externalDnsValuesYaml; a read-only token gets no externalDnsValuesYaml.
+type ZoneGetResponse struct {
+	ZoneData               ZoneDataResponse  `json:"zoneData"`
+	Owners                 []string          `json:"owners,omitempty"`
+	Creator                string            `json:"creator,omitempty"`
+	Groups                 []string          `json:"groups,omitempty"`
+	Via                    map[string]string `json:"via,omitempty"`
+	SharingAllowed         bool              `json:"sharing_allowed,omitempty"`
+	PlatformServices       []string          `json:"platform_services,omitempty"`
+	PlatformSharingAllowed bool              `json:"platform_sharing_allowed,omitempty"`
+	ExternalDnsValuesYaml  string            `json:"externalDnsValuesYaml,omitempty"`
+}
+
 // getZone retrieves a specific DNS zone.
 //
 //	@Summary		Get a DNS zone
@@ -398,7 +416,8 @@ func getZones(app *AppData) gin.HandlerFunc {
 //	@Security		Bearer
 //	@Param		zone	path	string	true	"The name of the zone to retrieve."
 //	@Query	  format  string    "The format of the response. If 'external-dns' is specified, the response will be formatted for ExternalDNS."
-//	@Success		200	{object}	ZoneDataResponse	"The requested DNS zone."
+//	@Success		200	{object}	ZoneGetResponse	"The requested DNS zone in zoneData, with its owners and shares."
+//	@Failure		403	{object}	map[string]any	"Not an owner of the zone (code not_owner), or a token that may not read zones (code forbidden)."
 //	@Failure		404	{object}	map[string]any	"Zone not found."
 //	@Failure		500	{object}	map[string]any	"Internal server error."
 //	@ID				getZone
@@ -483,7 +502,7 @@ func getZone(app *AppData) gin.HandlerFunc {
 //	@Produce		json
 //	@Security		Bearer
 //	@Param		zone	path	string	true	"The name of the zone to create."
-//	@Success		201	{object}	ZoneDataResponse	"The created DNS zone."
+//	@Success		201	{object}	ZoneCreatedResponse	"The created DNS zone in success."
 //	@Failure		400	{object}	map[string]any	"Bad request."
 //	@Failure		403	{object}	map[string]any	"Forbidden (no rule grants the zone, or the limit of zones per person is reached)."
 //	@Failure		409	{object}	map[string]any	"Conflict."
@@ -511,7 +530,7 @@ func postZone(app *AppData) gin.HandlerFunc {
 		}
 
 		app.Log.Debugf("🟢 Created zone '%s'", zone)
-		c.JSON(http.StatusCreated, gin.H{"success": zoneData})
+		c.JSON(http.StatusCreated, ZoneCreatedResponse{Success: zoneData})
 	}
 }
 
