@@ -23,6 +23,9 @@ var (
 	errActAsForbidden    = apierr.New(http.StatusForbidden, "act_as_forbidden", msg.T("Handeln im Auftrag anderer Personen ist nur für Administratoren möglich.", "Acting on behalf of other people is only possible for administrators."))
 )
 
+// errNotOwner is the answer of GET /v1/zones/{zone} to a caller who is not (or no longer) an owner of an existing zone. Its own code not_owner lets a client (the OpenTofu provider) tell it from the other 403s, such as a token of the wrong kind, without matching the text.
+var errNotOwner = apierr.New(http.StatusForbidden, "not_owner", msg.T("Kein Eigentümer dieser Zone.", "Not an owner of this zone."))
+
 // errRuleNotFound is the answer for a policy rule id that does not exist.
 var errRuleNotFound = statusErr(http.StatusNotFound, msg.T("Die Regel gibt es nicht.", "The rule does not exist."), nil)
 

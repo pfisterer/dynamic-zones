@@ -322,7 +322,7 @@ func (app *AppData) ZoneGet(ctx context.Context, user *UserClaims, zone, externa
 		return errorResult(http.StatusInternalServerError, msg.T("Die Eigentümer der Zone ließen sich nicht prüfen.", "The owners of the zone could not be checked."), fmt.Errorf("app.getZone: %w", err))
 	}
 	if !isOwner {
-		return errorResult(http.StatusForbidden, msg.T("Kein Eigentümer dieser Zone.", "Not an owner of this zone."), fmt.Errorf("app.getZone: %s not owned by %s", zone, username))
+		return http.StatusForbidden, errNotOwner, fmt.Errorf("app.getZone: %s not owned by %s", zone, username)
 	}
 
 	// Get from PowerDNS — scoped to the caller's own key only.

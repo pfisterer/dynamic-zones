@@ -182,3 +182,21 @@ func TestMCP_AnswersInTheCallersLanguage(t *testing.T) {
 		}
 	}
 }
+
+// GET of an existing zone by somebody who is not one of its owners answers 403 with its own code not_owner (a client tells it from other 403s by the code, not the text), in both languages.
+func TestREST_ZoneGetNotOwnerHasItsOwnCode(t *testing.T) {
+	app, srv, secret := languageServer(t)
+	if _, err := app.Storage.CreateZone("someone@example.com", "someone.example.com", true); err != nil {
+		t.Fatalf("seed zone: %v", err)
+	}
+	for _, l := range languages {
+		status, text, code, _ := doLang(t, srv, http.MethodGet, "/v1/zones/someone.example.com?image-version=v0.15.0", secret, "", l.header)
+		want := "Kein Eigentümer dieser Zone."
+		if l.english {
+			want = "Not an owner of this zone."
+		}
+		if status != http.StatusForbidden || code != "not_owner" || text != want {
+			t.Errorf("Accept-Language %q: got %d %q %q, want 403 not_owner %q", l.header, status, code, text, want)
+		}
+	}
+}
